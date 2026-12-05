@@ -29,3 +29,30 @@ describe("buildRouterPrompt", () => {
     expect(prompt).toContain("No active session.");
   });
 });
+
+import { parseRouterText, routeProblem } from "./router.js";
+
+describe("routeProblem", () => {
+  it("accepts a template in the list", () => {
+    const r = parseRouterText('```json\n{"intent":"NEW_FILL","templateId":"ct-chest.md"}\n```');
+    expect(routeProblem(r, filenames)).toBeNull();
+  });
+
+  it("flags a made-up template", () => {
+    const r = parseRouterText('{"intent":"NEW_FILL","templateId":"mri-knees.md"}');
+    expect(routeProblem(r, filenames)).toBe("not_in_list");
+  });
+
+  it("flags truncated output as unparseable", () => {
+    expect(routeProblem(parseRouterText('{"intent": "NEW_FILL", "templ'), filenames)).toBe("unparseable");
+  });
+
+  it("flags NEW_FILL without a template", () => {
+    expect(routeProblem({ intent: "NEW_FILL" }, filenames)).toBe("missing_template");
+  });
+
+  it("lets REFINE and clarifying RE_SELECT through", () => {
+    expect(routeProblem({ intent: "REFINE" }, filenames)).toBeNull();
+    expect(routeProblem({ intent: "RE_SELECT", message: "Which one?" }, filenames)).toBeNull();
+  });
+});

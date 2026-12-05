@@ -11,5 +11,18 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(./.env*)",
+      "Read(**/.env*)",
+      "Read(~/.sentryclirc)",
+      "Bash(cat *.env*)",
+      "Bash(grep * .env*)",
+      "Bash(source *.env*)",
+      "Bash(printenv*)",
+      "Bash(env)",
+      "Bash(echo *SENTRY_AUTH_TOKEN*)"
+    ]
   }
 }

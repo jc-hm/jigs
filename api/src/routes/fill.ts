@@ -1,13 +1,24 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { getAIRouter, getAIFiller } from "../services/ai/provider.js";
 import { lsRecursive, cat, findAuthor } from "../services/files/operations.js";
 import { InsufficientBalanceError, incrementReportCount } from "../services/billing/tracker.js";
 import { TrackedBedrock } from "../services/billing/tracked-bedrock.js";
 import { writeEvent, writeComment, startHeartbeat } from "../lib/sse.js";
+import { log } from "../lib/log.js";
 import type { AppEnv } from "../types.js";
 
 const fill = new Hono<AppEnv>();
+
+function clarifyResponse(c: Context<AppEnv>, message?: string) {
+  const question = message || "Could you clarify what you need?";
+  return streamSSE(c, async (s) => {
+    await writeComment(s, "start");
+    await writeEvent(s, { type: "meta", intent: "CLARIFY" });
+    await writeEvent(s, { type: "text", text: question });
+    await writeEvent(s, { type: "done", usage: null });
+  });
+}
 
 fill.post("/", async (c) => {
   const user = c.get("user");
@@ -60,6 +71,9 @@ fill.post("/", async (c) => {
 
   if (route.intent === "NEW_FILL" || route.intent === "RE_SELECT") {
     if (!route.templateId) {
+      // Router asked a clarifying question (e.g. RE_SELECT with a message):
+      // show it to the user instead of failing with a 400.
+      if (route.message) return clarifyResponse(c, route.message);
       return c.json({ error: "Could not match a template" }, 400);
     }
 
@@ -121,13 +135,23 @@ fill.post("/", async (c) => {
   }
 
   if (route.intent === "REFINE") {
-    if (!body.conversationHistory?.length) {
-      return c.json({ error: "No active session to refine" }, 400);
-    }
-
+    // The router can pick REFINE when there is nothing to refine (no session
+    // yet, or the session's template was renamed/deleted). Ask the user
+    // instead of failing with a raw 4xx they can't act on.
     const lastTemplatePath = body.sessionContext;
-    if (!lastTemplatePath || !templateFiles.includes(lastTemplatePath)) {
-      return c.json({ error: "Session template not found" }, 404);
+    const problem = !body.conversationHistory?.length
+      ? "no_session"
+      : !lastTemplatePath || !templateFiles.includes(lastTemplatePath)
+        ? "session_template_missing"
+        : null;
+    if (problem || !lastTemplatePath) {
+      log.warn("fill.unservable_intent", {
+        requestId,
+        userId: user.userId,
+        intent: route.intent,
+        reason: problem,
+      });
+      return clarifyResponse(c, route.message);
     }
 
     // Load template content + nearest AUTHOR.md in parallel
@@ -172,13 +196,22 @@ fill.post("/", async (c) => {
   }
 
   if (route.intent === "CLARIFY") {
-    const question = route.message || "Could you clarify what you need?";
-    return streamSSE(c, async (s) => {
-      await writeComment(s, "start");
-      await writeEvent(s, { type: "meta", intent: "CLARIFY" });
-      await writeEvent(s, { type: "text", text: question });
-      await writeEvent(s, { type: "done", usage: null });
+    return clarifyResponse(c, route.message);
+  }
+
+  // Template editing happens on the Templates page (agent), not via /fill.
+  if (route.intent === "UPDATE_TMPL") {
+    log.warn("fill.unservable_intent", {
+      requestId,
+      userId: user.userId,
+      intent: route.intent,
+      reason: "not_implemented",
     });
+    return clarifyResponse(
+      c,
+      route.message ||
+        "That looks like a change to a template itself. Use the Templates page to edit it, or describe what you want to fill.",
+    );
   }
 
   return c.json({ error: `Intent ${route.intent} not yet implemented` }, 501);

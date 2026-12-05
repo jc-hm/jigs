@@ -8,10 +8,13 @@ const API_BASE = "/api/v1";
 // to parse the message string.
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** Request path without query string — used to group errors in Sentry. */
+  path?: string;
+  constructor(message: string, status: number, path?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.path = path;
   }
 }
 
@@ -44,6 +47,7 @@ export async function apiFetch<T>(
     throw new ApiError(
       body.error || `API error: ${res.status}`,
       res.status,
+      path.split("?")[0],
     );
   }
   return res.json();
@@ -82,7 +86,11 @@ async function* readSSE<T>(res: Response): AsyncGenerator<T> {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `API error: ${res.status}`);
+    throw new ApiError(
+      err.error || `API error: ${res.status}`,
+      res.status,
+      res.url ? new URL(res.url).pathname : undefined,
+    );
   }
 
   const reader = res.body?.getReader();

@@ -153,3 +153,7 @@ Phase 1 (wrapped Bedrock client + org balance) is in scope. The following are de
 - **Replace daily report counter with balance check**: Once topups are live, the free-tier daily limit (`FREE_DAILY_LIMIT = 10` in `tracker.ts`) can be retired in favor of "balance > 0". New users get a starter credit on signup.
 - **Multi-month usage history endpoint**: `GET /api/v1/billing/usage/history?months=N` querying `SK begins_with USAGE#`. Already supported by the key design — just needs the route handler and frontend chart.
 - **Super-admin credit dashboard**: a protected page listing all orgs with current balance, lifetime topups, lifetime spend, and a "top up" button that calls `addBalance()`. Gated on an `isSuperAdmin` flag on the `USER` record (does not currently exist — add one). Enables manually granting credit to early users without Stripe wired up.
+
+## CloudFront rewrites API 404s to index.html
+
+`errorResponses` (404 → 200 `/index.html`) in `jigs-stack.ts` applies to every behavior, so API 404s (`Matched template not found`, `Session template not found`, missing template on `cat`) reach the client as HTML/200: `res.json()` throws or the SSE reader yields nothing. Explains why those 404s never showed in Sentry. App uses hash routing, so the SPA fallback is likely unnecessary — remove it or scope it with a viewer-request CloudFront Function on the default behavior only. Not yet verified end-to-end against a real API 404.

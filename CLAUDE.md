@@ -2,7 +2,7 @@
 
 AI-powered template filling SaaS. First vertical: radiology reports.
 
-> **Product context:** Read `docs/PRODUCT.md` for the product vision, user types, workflows, business model, and guiding principles. Consult it before making product-level decisions or when you need to understand the *why* behind a feature. `docs/BACKLOG.md` has captured future ideas. `docs/signup-flow.md` documents the full auth + invite onboarding flow.
+> **Product context:** Read `docs/PRODUCT.md` for the product vision, user types, workflows, business model, and guiding principles. Consult it before making product-level decisions or when you need to understand the *why* behind a feature. `docs/BACKLOG.md` has captured future ideas. `docs/signup-flow.md` documents the full auth + invite onboarding flow. `docs/observability.md` covers logs, alarms and Sentry access (token in gitignored `.env.local`, via `scripts/sentry-api.sh` — never read or print it).
 
 ## Messaging & Domain Neutrality
 

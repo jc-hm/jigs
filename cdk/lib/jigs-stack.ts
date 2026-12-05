@@ -326,9 +326,32 @@ export class JigsStack extends cdk.Stack {
       sourceArn: userPool.userPoolArn,
     });
 
+    // --- CloudFront access logs ---
+    // Lets us tell edge-generated errors (503/504, x-edge-result-type) from
+    // origin ones: Sentry showed browser 503s while Lambda logged 200s and
+    // CloudWatch showed no 5xx. Logs contain client IPs and URLs (query
+    // strings included), so keep retention short. Legacy standard logging
+    // needs ACLs enabled on the bucket.
+    const cfLogBucket = new s3.Bucket(this, "CloudFrontLogBucket", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_PREFERRED,
+      lifecycleRules: [{ expiration: cdk.Duration.days(30) }],
+      removalPolicy:
+        stage === "prod"
+          ? cdk.RemovalPolicy.RETAIN
+          : cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: stage !== "prod",
+    });
+
     // --- CloudFront Distribution ---
     const distribution = new cloudfront.Distribution(this, "Distribution", {
       domainNames: [domainName],
+      enableLogging: true,
+      logBucket: cfLogBucket,
+      logFilePrefix: "cloudfront/",
+      logIncludesCookies: false,
       certificate,
       defaultBehavior: {
         origin: new origins.S3StaticWebsiteOrigin(webBucket),
@@ -462,6 +485,37 @@ export class JigsStack extends cdk.Stack {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
     exhaustedAlarm.addAlarmAction(new cwactions.SnsAction(alertTopic));
+
+    // 4. Router named a template that doesn't exist (see router.ts). The
+    //    retry usually recovers, so the all-events filter is a graph-only
+    //    metric; the unrecovered one (user got a CLARIFY instead of a fill)
+    //    alarms.
+    new logs.MetricFilter(this, "RouterInvalidTemplateFilter", {
+      logGroup,
+      metricNamespace: ns,
+      metricName: "RouterInvalidTemplate",
+      filterPattern: logs.FilterPattern.literal('{ $.msg = "router.invalid_template" }'),
+      metricValue: "1",
+      defaultValue: 0,
+    });
+    const routerUnrecoveredFilter = new logs.MetricFilter(this, "RouterUnrecoveredFilter", {
+      logGroup,
+      metricNamespace: ns,
+      metricName: "RouterInvalidTemplateUnrecovered",
+      filterPattern: logs.FilterPattern.literal('{ $.msg = "router.invalid_template" && $.recovered IS FALSE }'),
+      metricValue: "1",
+      defaultValue: 0,
+    });
+    const routerUnrecoveredAlarm = new cloudwatch.Alarm(this, "RouterUnrecoveredAlarm", {
+      alarmName: `jigs-${stage}-router-unrecovered`,
+      alarmDescription: "Router picked a nonexistent template twice in a row — user was asked to clarify instead of getting a fill",
+      metric: routerUnrecoveredFilter.metric({ statistic: "Sum", period: cdk.Duration.minutes(60) }),
+      threshold: 3,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    routerUnrecoveredAlarm.addAlarmAction(new cwactions.SnsAction(alertTopic));
 
     // --- Outputs ---
     new cdk.CfnOutput(this, "ApiUrl", { value: functionUrl.url });
